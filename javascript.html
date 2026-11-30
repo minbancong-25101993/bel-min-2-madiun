@@ -1,0 +1,952 @@
+<script>
+  let schedules = [];
+  let audioFiles = [];
+  let audioBlobCache = {};
+  let batchTimeRows = [];
+  let settings = {
+    nama_sekolah: 'MIN 2 MADIUN',
+    subjudul: 'Kementerian Agama • Sistem Bel Otomatis',
+    mode_bel: 'Normal',
+    running_text: 'Selamat Datang di Sistem Bel Otomatis Madrasah.'
+  };
+  let audioEnabled = false;
+  let audioCtx = null;
+  let currentDayFilter = 'HariIni';
+  let lastTriggeredKey = '';
+
+  const HARI_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const BULAN_ID = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+
+  document.addEventListener('DOMContentLoaded', () => {
+    initTheme();
+    initCustomCursor();
+    initParticles();
+    loadDataFromServer();
+    startClockEngine();
+
+    // Update badge ringkasan saat checkbox hari batch berubah
+    document.addEventListener('change', e => {
+      if (e.target && e.target.name === 'batch-hari') {
+        updateBatchSummary();
+      }
+    });
+  });
+
+  function initCustomCursor() {
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    const dot = document.getElementById('cursor-dot');
+    const ring = document.getElementById('cursor-ring');
+    let mouseX = window.innerWidth / 2, mouseY = window.innerHeight / 2;
+    let ringX = mouseX, ringY = mouseY;
+
+    window.addEventListener('mousemove', e => {
+      mouseX = e.clientX;
+      mouseY = e.clientY;
+      dot.style.left = mouseX + 'px';
+      dot.style.top = mouseY + 'px';
+    });
+
+    function animateRing() {
+      ringX += (mouseX - ringX) * 0.16;
+      ringY += (mouseY - ringY) * 0.16;
+      ring.style.left = ringX + 'px';
+      ring.style.top = ringY + 'px';
+      requestAnimationFrame(animateRing);
+    }
+    animateRing();
+
+    document.addEventListener('mouseover', e => {
+      if (e.target.closest('button, a, input, select, textarea, .day-tab, .file-dropzone, .day-check-pill')) {
+        ring.classList.add('hover-active');
+      }
+    });
+    document.addEventListener('mouseout', e => {
+      if (e.target.closest('button, a, input, select, textarea, .day-tab, .file-dropzone, .day-check-pill')) {
+        ring.classList.remove('hover-active');
+      }
+    });
+  }
+
+  function initParticles() {
+    const canvas = document.getElementById('bg-particles');
+    const ctx = canvas.getContext('2d');
+    let w, h, particles = [];
+
+    function resize() {
+      w = canvas.width = window.innerWidth;
+      h = canvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    for (let i = 0; i < 42; i++) {
+      particles.push({
+        x: Math.random() * w,
+        y: Math.random() * h,
+        r: Math.random() * 2 + 1,
+        vx: (Math.random() - 0.5) * 0.4,
+        vy: (Math.random() - 0.5) * 0.4
+      });
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = 'rgba(212, 175, 55, 0.35)';
+      ctx.strokeStyle = 'rgba(16, 185, 129, 0.12)';
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.x += p.vx; p.y += p.vy;
+        if (p.x < 0 || p.x > w) p.vx *= -1;
+        if (p.y < 0 || p.y > h) p.vy *= -1;
+
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fill();
+
+        for (let j = i + 1; j < particles.length; j++) {
+          const p2 = particles[j];
+          const dist = Math.hypot(p.x - p2.x, p.y - p2.y);
+          if (dist < 130) {
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(p2.x, p2.y);
+            ctx.stroke();
+          }
+        }
+      }
+      requestAnimationFrame(draw);
+    }
+    draw();
+  }
+
+  function initTheme() {
+    const saved = localStorage.getItem('bel_theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', saved);
+    updateThemeIcon(saved);
+  }
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme');
+    const next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('bel_theme', next);
+    updateThemeIcon(next);
+  }
+  function updateThemeIcon(theme) {
+    const btn = document.getElementById('btn-theme-toggle');
+    btn.innerHTML = theme === 'dark' ? '<i class="fa-solid fa-sun"></i>' : '<i class="fa-solid fa-moon"></i>';
+  }
+
+  function loadDataFromServer() {
+    google.script.run
+      .withSuccessHandler(res => {
+        schedules = res.schedules || [];
+        settings = res.settings || settings;
+        audioFiles = res.audioFiles || [];
+        applySettingsUI();
+        renderAudioLibrary();
+        populateNadaDropdown();
+        renderScheduleTable();
+      })
+      .withFailureHandler(err => {
+        showToast('Gagal memuat data: ' + err.message);
+      })
+      .getInitialData();
+  }
+
+  function applySettingsUI() {
+    document.getElementById('display-school-name').textContent = settings.nama_sekolah;
+    document.getElementById('display-school-subtitle').textContent = settings.subjudul;
+    document.getElementById('display-running-text').textContent = settings.running_text;
+
+    const badge = document.getElementById('badge-mode');
+    badge.className = 'status-pill';
+    if (settings.mode_bel === 'Libur') {
+      badge.classList.add('mode-libur');
+      badge.innerHTML = '<i class="fa-solid fa-calendar-xmark"></i> Mode: Hari Libur';
+    } else if (settings.mode_bel === 'Ujian') {
+      badge.classList.add('mode-ujian');
+      badge.innerHTML = '<i class="fa-solid fa-pen-to-square"></i> Mode: Ujian';
+    } else {
+      badge.classList.add('mode-normal');
+      badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> Mode: Normal';
+    }
+  }
+
+  /* === REAL-TIME CLOCK & AUTO-BELL ENGINE === */
+  function startClockEngine() {
+    setInterval(() => {
+      const now = new Date();
+      const hariIni = HARI_ID[now.getDay()];
+      const hh = String(now.getHours()).padStart(2, '0');
+      const mm = String(now.getMinutes()).padStart(2, '0');
+      const ss = String(now.getSeconds()).padStart(2, '0');
+      const timeStr = `${hh}:${mm}:${ss}`;
+      const hmStr = `${hh}:${mm}`;
+
+      document.getElementById('digital-clock').textContent = timeStr;
+      document.getElementById('display-date').textContent =
+        `${hariIni}, ${now.getDate()} ${BULAN_ID[now.getMonth()]} ${now.getFullYear()}`;
+
+      updateNextBellCountdown(now, hariIni);
+
+      if (ss === '00' && settings.mode_bel !== 'Libur') {
+        const triggerKey = `${hariIni}-${hmStr}`;
+        if (lastTriggeredKey !== triggerKey) {
+          const match = schedules.find(s =>
+            s.hari === hariIni && s.jam === hmStr && s.status === 'Aktif'
+          );
+          if (match) {
+            lastTriggeredKey = triggerKey;
+            playBellSequence(match.kegiatan, match.teks, match.nada);
+          }
+        }
+      }
+    }, 1000);
+  }
+
+  function updateNextBellCountdown(now, hariIni) {
+    const nameEl = document.getElementById('next-bell-name');
+    const clockEl = document.getElementById('next-bell-clock');
+    const cdEl = document.getElementById('next-bell-countdown');
+    const descEl = document.getElementById('next-bell-desc');
+
+    if (settings.mode_bel === 'Libur') {
+      nameEl.textContent = 'Hari Libur';
+      clockEl.textContent = '--:--';
+      cdEl.textContent = 'Bel Nonaktif';
+      descEl.textContent = 'Mode Hari Libur aktif. Semua jadwal bel otomatis dijeda.';
+      return;
+    }
+
+    const nowSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const todayActive = schedules
+      .filter(s => s.hari === hariIni && s.status === 'Aktif')
+      .map(s => {
+        const [h, m] = s.jam.split(':').map(Number);
+        return { ...s, totalSec: h * 3600 + m * 60 };
+      })
+      .filter(s => s.totalSec > nowSec)
+      .sort((a, b) => a.totalSec - b.totalSec);
+
+    if (todayActive.length === 0) {
+      nameEl.textContent = 'Tidak Ada Jadwal Tersisa';
+      clockEl.textContent = '--:--';
+      cdEl.textContent = 'Selesai Hari Ini';
+      descEl.textContent = `Seluruh jadwal bel aktif hari ${hariIni} telah selesai.`;
+      return;
+    }
+
+    const next = todayActive[0];
+    const diff = next.totalSec - nowSec;
+    const dh = String(Math.floor(diff / 3600)).padStart(2, '0');
+    const dm = String(Math.floor((diff % 3600) / 60)).padStart(2, '0');
+    const ds = String(diff % 60).padStart(2, '0');
+
+    nameEl.textContent = next.kegiatan;
+    clockEl.textContent = next.jam;
+    cdEl.textContent = `-${dh}:${dm}:${ds}`;
+    descEl.textContent = next.teks ? next.teks : `Memutar file nada: ${getNadaLabel(next.nada)}`;
+  }
+
+  /* === AUDIO ENGINE (WEB AUDIO + MP3/WAV/MP4 PLAYER + TTS) === */
+  function enableAudioSystem() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    audioEnabled = true;
+
+    const btn = document.getElementById('btn-audio-toggle');
+    btn.classList.add('active-audio');
+    btn.innerHTML = '<i class="fa-solid fa-volume-high"></i> <span>Audio Aktif</span>';
+    document.getElementById('visualizer-status').textContent = 'Sistem Audio Aktif — Siap membunyikan bel otomatis.';
+    playChimeTone('chime');
+    showToast('Sistem Audio Berhasil Diaktifkan!');
+  }
+
+  function playChimeTone(type = 'chime') {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+
+    const now = audioCtx.currentTime;
+    const notes = type === 'alert'
+      ? [880, 660, 880, 660]
+      : [523.25, 659.25, 783.99, 1046.50];
+
+    notes.forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type === 'alert' ? 'sawtooth' : 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.28);
+
+      gain.gain.setValueAtTime(0.001, now + idx * 0.28);
+      gain.gain.exponentialRampToValueAtTime(0.28, now + idx * 0.28 + 0.05);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.28 + 0.55);
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now + idx * 0.28);
+      osc.stop(now + idx * 0.28 + 0.6);
+    });
+  }
+
+  function base64ToBlobUrl(base64, mimeType) {
+    const byteChars = atob(base64);
+    const byteNums = new Array(byteChars.length);
+    for (let i = 0; i < byteChars.length; i++) {
+      byteNums[i] = byteChars.charCodeAt(i);
+    }
+    const byteArray = new Uint8Array(byteNums);
+    const blob = new Blob([byteArray], { type: mimeType });
+    return URL.createObjectURL(blob);
+  }
+
+  function playUploadedMedia(fileId, onComplete) {
+    const player = document.getElementById('custom-media-player');
+    const statusText = document.getElementById('visualizer-status');
+
+    const startPlayback = (blobUrl) => {
+      player.pause();
+      player.src = blobUrl;
+      player.currentTime = 0;
+      player.onended = () => {
+        if (onComplete) onComplete();
+      };
+      player.onerror = () => {
+        showToast('Gagal memutar file audio. Menggunakan nada bawaan.');
+        playChimeTone('chime');
+        setTimeout(() => { if (onComplete) onComplete(); }, 1200);
+      };
+      player.play().catch(err => {
+        showToast('Klik "Aktifkan Audio" agar browser mengizinkan pemutaran.');
+        if (onComplete) onComplete();
+      });
+    };
+
+    if (audioBlobCache[fileId]) {
+      startPlayback(audioBlobCache[fileId]);
+      return;
+    }
+
+    statusText.textContent = 'Mengunduh file nada dari Google Drive...';
+    google.script.run
+      .withSuccessHandler(res => {
+        if (res.success) {
+          const url = base64ToBlobUrl(res.base64, res.mimeType);
+          audioBlobCache[fileId] = url;
+          startPlayback(url);
+        } else {
+          showToast(res.error || 'File audio gagal dimuat.');
+          playChimeTone('chime');
+          setTimeout(() => { if (onComplete) onComplete(); }, 1200);
+        }
+      })
+      .withFailureHandler(err => {
+        showToast('Error audio: ' + err.message);
+        playChimeTone('chime');
+        setTimeout(() => { if (onComplete) onComplete(); }, 1200);
+      })
+      .getAudioBase64(fileId);
+  }
+
+  function speakTextTTS(text, onFinish) {
+    if (!text || !text.trim()) {
+      if (onFinish) onFinish();
+      return;
+    }
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.lang = 'id-ID';
+      utter.rate = 0.95;
+      utter.pitch = 1.0;
+
+      const voices = window.speechSynthesis.getVoices();
+      const idVoice = voices.find(v => v.lang.includes('id'));
+      if (idVoice) utter.voice = idVoice;
+
+      utter.onend = () => { if (onFinish) onFinish(); };
+      utter.onerror = () => { if (onFinish) onFinish(); };
+      window.speechSynthesis.speak(utter);
+    } else {
+      setTimeout(() => { if (onFinish) onFinish(); }, 1500);
+    }
+  }
+
+  function playBellSequence(title, text, tone = 'chime') {
+    const vis = document.getElementById('audio-visualizer');
+    const statusText = document.getElementById('visualizer-status');
+    vis.classList.add('playing');
+    statusText.textContent = `Sedang Membunyikan: ${title}...`;
+
+    const finishAll = () => {
+      vis.classList.remove('playing');
+      statusText.textContent = 'Sistem Audio Aktif — Siap membunyikan bel otomatis.';
+    };
+
+    if (tone && tone.startsWith('AUDIO:')) {
+      const fileId = tone.replace('AUDIO:', '');
+      playUploadedMedia(fileId, () => {
+        if (text && text.trim()) {
+          statusText.textContent = `Membacakan Pengumuman: ${title}...`;
+          speakTextTTS(text, finishAll);
+        } else {
+          finishAll();
+        }
+      });
+    } else {
+      playChimeTone(tone || 'chime');
+      setTimeout(() => {
+        speakTextTTS(text, finishAll);
+      }, 1200);
+    }
+  }
+
+  function triggerManualBell(title, text, tone) {
+    if (!audioEnabled) enableAudioSystem();
+    playBellSequence(title, text, tone);
+    showToast(`Membunyikan: ${title}`);
+  }
+
+  function speakCustomAnnouncement() {
+    const input = document.getElementById('custom-tts-input');
+    const text = input.value.trim();
+    if (!text) return showToast('Ketik teks pengumuman terlebih dahulu.');
+    if (!audioEnabled) enableAudioSystem();
+    playBellSequence('Pengumuman Instan', text, 'chime');
+  }
+
+  function stopAllAudio() {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+    const player = document.getElementById('custom-media-player');
+    if (player) {
+      player.pause();
+      player.currentTime = 0;
+    }
+    document.getElementById('audio-visualizer').classList.remove('playing');
+    document.getElementById('visualizer-status').textContent = 'Suara dihentikan.';
+    showToast('Suara bel dihentikan.');
+  }
+
+  /* === PUSTAKA AUDIO UPLOAD (MP3 / WAV / MP4) === */
+  function openUploadAudioModal() {
+    document.getElementById('form-upload-audio').reset();
+    document.getElementById('dropzone-label').textContent = 'Klik untuk memilih file MP3, WAV, atau MP4';
+    document.getElementById('modal-upload-audio').classList.add('open');
+  }
+
+  function handleFileSelected(input) {
+    const file = input.files[0];
+    if (!file) return;
+    const ext = file.name.split('.').pop().toLowerCase();
+    if (!['mp3', 'wav', 'mp4'].includes(ext)) {
+      showToast('Format tidak didukung! Pilih file .mp3, .wav, atau .mp4');
+      input.value = '';
+      return;
+    }
+    if (file.size > 15 * 1024 * 1024) {
+      showToast('Ukuran file maksimal 15 MB!');
+      input.value = '';
+      return;
+    }
+    const sizeKB = Math.round(file.size / 1024);
+    document.getElementById('dropzone-label').textContent = `${file.name} (${sizeKB} KB)`;
+    const nameInput = document.getElementById('upload-nama-nada');
+    if (!nameInput.value.trim()) {
+      nameInput.value = file.name.replace(/\.[^/.]+$/, '');
+    }
+  }
+
+  function handleUploadAudio(e) {
+    e.preventDefault();
+    const fileInput = document.getElementById('upload-file-input');
+    const file = fileInput.files[0];
+    if (!file) return showToast('Pilih file MP3/WAV/MP4 terlebih dahulu.');
+
+    const btn = document.getElementById('btn-submit-upload');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Mengupload ke Drive...';
+
+    const reader = new FileReader();
+    reader.onload = function(evt) {
+      const base64Data = evt.target.result.split(',')[1];
+      const payload = {
+        namaNada: document.getElementById('upload-nama-nada').value.trim(),
+        fileName: file.name,
+        mimeType: file.type,
+        base64Data: base64Data
+      };
+
+      google.script.run
+        .withSuccessHandler(res => {
+          audioFiles = res.audioFiles || [];
+          renderAudioLibrary();
+          populateNadaDropdown();
+          closeModal('modal-upload-audio');
+          showToast('File nada berhasil diupload ke Google Drive!');
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-upload"></i> Upload Sekarang';
+        })
+        .withFailureHandler(err => {
+          showToast('Upload gagal: ' + err.message);
+          btn.disabled = false;
+          btn.innerHTML = '<i class="fa-solid fa-upload"></i> Upload Sekarang';
+        })
+        .uploadAudioFile(payload);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  function renderAudioLibrary() {
+    const grid = document.getElementById('audio-library-grid');
+    if (!audioFiles || audioFiles.length === 0) {
+      grid.innerHTML = '<div class="empty-audio-msg">Belum ada file nada kustom. Klik <b>"Upload File Nada"</b> untuk menambahkan rekaman MP3, WAV, atau MP4.</div>';
+      return;
+    }
+
+    grid.innerHTML = audioFiles.map(a => `
+      <div class="audio-card">
+        <div class="audio-info">
+          <div class="audio-title" title="${a.namaNada}"><i class="fa-solid fa-file-audio" style="color:var(--gold-main);"></i> ${a.namaNada}</div>
+          <div class="audio-meta">${a.namaFile} • ${a.ukuranKB}</div>
+        </div>
+        <div class="action-group">
+          <button class="btn btn-icon btn-sm" title="Tes Putar" onclick="triggerManualBell('${a.namaNada.replace(/'/g, "\\'")}', '', 'AUDIO:${a.fileId}')">
+            <i class="fa-solid fa-play"></i>
+          </button>
+          <button class="btn btn-danger-outline btn-sm" title="Hapus File" onclick="handleDeleteAudio('${a.id}')">
+            <i class="fa-solid fa-trash"></i>
+          </button>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function handleDeleteAudio(id) {
+    if (!confirm('Hapus file nada ini dari Pustaka & Google Drive?')) return;
+    google.script.run
+      .withSuccessHandler(res => {
+        audioFiles = res.audioFiles || [];
+        renderAudioLibrary();
+        populateNadaDropdown();
+        renderScheduleTable();
+        showToast('File nada berhasil dihapus.');
+      })
+      .deleteAudioFile(id);
+  }
+
+  function buildNadaOptionsHtml(selectedVal = 'chime') {
+    let html = `
+      <optgroup label="Nada Bawaan (Offline)">
+        <option value="chime" ${selectedVal === 'chime' ? 'selected' : ''}>Nada Bel Klasik (Chime)</option>
+        <option value="alert" ${selectedVal === 'alert' ? 'selected' : ''}>Nada Sirine / Darurat</option>
+      </optgroup>
+    `;
+    if (audioFiles.length > 0) {
+      html += '<optgroup label="File Upload (MP3 / WAV / MP4)">';
+      audioFiles.forEach(a => {
+        const val = `AUDIO:${a.fileId}`;
+        html += `<option value="${val}" ${selectedVal === val ? 'selected' : ''}>🎵 ${a.namaNada}</option>`;
+      });
+      html += '</optgroup>';
+    }
+    return html;
+  }
+
+  function populateNadaDropdown() {
+    const select = document.getElementById('input-nada');
+    const currentVal = select.value || 'chime';
+    select.innerHTML = buildNadaOptionsHtml(currentVal);
+
+    const genSelect = document.getElementById('gen-default-nada');
+    if (genSelect) {
+      const genVal = genSelect.value || 'chime';
+      genSelect.innerHTML = buildNadaOptionsHtml(genVal);
+    }
+  }
+
+  function getNadaLabel(nadaVal) {
+    if (!nadaVal || nadaVal === 'chime') return 'Chime Bawaan';
+    if (nadaVal === 'alert') return 'Sirine Darurat';
+    if (nadaVal.startsWith('AUDIO:')) {
+      const fId = nadaVal.replace('AUDIO:', '');
+      const found = audioFiles.find(a => a.fileId === fId);
+      return found ? found.namaNada : 'File Audio Kustom';
+    }
+    return nadaVal;
+  }
+
+  /* === MENU INPUT HARI & JAM OTOMATIS (BATCH) === */
+  function openAutoBatchModal() {
+    populateNadaDropdown();
+    if (batchTimeRows.length === 0) {
+      generateAutoTimeRows();
+    } else {
+      renderBatchPreviewTable();
+    }
+    document.getElementById('modal-auto-batch').classList.add('open');
+  }
+
+  function selectBatchDays(daysArr) {
+    document.querySelectorAll('input[name="batch-hari"]').forEach(cb => {
+      cb.checked = daysArr.includes(cb.value);
+    });
+    updateBatchSummary();
+  }
+
+  function selectModalDays(daysArr) {
+    document.querySelectorAll('input[name="modal-hari"]').forEach(cb => {
+      cb.checked = daysArr.includes(cb.value);
+    });
+  }
+
+  function addMinutesToTime(hm, minsToAdd) {
+    const [h, m] = hm.split(':').map(Number);
+    const total = (h * 60 + m + minsToAdd) % (24 * 60);
+    const nh = String(Math.floor(total / 60)).padStart(2, '0');
+    const nm = String(total % 60).padStart(2, '0');
+    return `${nh}:${nm}`;
+  }
+
+  function generateAutoTimeRows() {
+    const startTime = document.getElementById('gen-start-time').value || '07:00';
+    const duration = parseInt(document.getElementById('gen-duration').value, 10) || 35;
+    const count = parseInt(document.getElementById('gen-count').value, 10) || 6;
+    const breakAfter = parseInt(document.getElementById('gen-break-after').value, 10) || 0;
+    const breakDur = parseInt(document.getElementById('gen-break-dur').value, 10) || 15;
+    const defaultNada = document.getElementById('gen-default-nada').value || 'chime';
+
+    batchTimeRows = [];
+    let currentTime = startTime;
+
+    for (let i = 1; i <= count; i++) {
+      batchTimeRows.push({
+        jam: currentTime,
+        kegiatan: `Jam Pelajaran Ke-${i}`,
+        nada: defaultNada,
+        teks: `Jam pelajaran ke-${i} dimulai. Kepada Bapak Ibu guru dan seluruh siswa dipersilakan mengikuti pembelajaran dengan tertib.`
+      });
+      currentTime = addMinutesToTime(currentTime, duration);
+
+      if (breakAfter > 0 && i === breakAfter && i < count) {
+        batchTimeRows.push({
+          jam: currentTime,
+          kegiatan: 'Istirahat',
+          nada: defaultNada,
+          teks: 'Waktu istirahat telah tiba. Selamat beristirahat dan jaga kebersihan lingkungan madrasah.'
+        });
+        currentTime = addMinutesToTime(currentTime, breakDur);
+      }
+    }
+
+    // Tambahkan jam pulang otomatis setelah JP terakhir selesai
+    batchTimeRows.push({
+      jam: currentTime,
+      kegiatan: 'Pulang Sekolah',
+      nada: defaultNada,
+      teks: 'Jam pelajaran hari ini telah selesai. Kepada seluruh siswa dipersilakan berdoa sebelum pulang dan hati-hati di jalan.'
+    });
+
+    renderBatchPreviewTable();
+  }
+
+  function addBatchRowManual() {
+    const lastJam = batchTimeRows.length > 0
+      ? addMinutesToTime(batchTimeRows[batchTimeRows.length - 1].jam, 35)
+      : '07:00';
+    const defaultNada = document.getElementById('gen-default-nada').value || 'chime';
+    batchTimeRows.push({
+      jam: lastJam,
+      kegiatan: 'Kegiatan Baru',
+      nada: defaultNada,
+      teks: ''
+    });
+    renderBatchPreviewTable();
+  }
+
+  function updateBatchRow(idx, field, val) {
+    if (batchTimeRows[idx]) {
+      batchTimeRows[idx][field] = val;
+    }
+  }
+
+  function removeBatchRow(idx) {
+    batchTimeRows.splice(idx, 1);
+    renderBatchPreviewTable();
+  }
+
+  function renderBatchPreviewTable() {
+    const tbody = document.getElementById('batch-rows-tbody');
+    if (batchTimeRows.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="5" class="text-center" style="color:var(--text-muted);">Belum ada baris jam. Klik <b>"Generate Daftar Jam Otomatis"</b> atau <b>"Tambah 1 Baris Jam"</b>.</td></tr>`;
+      updateBatchSummary();
+      return;
+    }
+
+    tbody.innerHTML = batchTimeRows.map((row, idx) => `
+      <tr>
+        <td><input type="time" value="${row.jam}" onchange="updateBatchRow(${idx}, 'jam', this.value)" required></td>
+        <td><input type="text" value="${row.kegiatan.replace(/"/g, '&quot;')}" onchange="updateBatchRow(${idx}, 'kegiatan', this.value)" required></td>
+        <td><select onchange="updateBatchRow(${idx}, 'nada', this.value)">${buildNadaOptionsHtml(row.nada)}</select></td>
+        <td><input type="text" value="${(row.teks || '').replace(/"/g, '&quot;')}" placeholder="(Opsional jika pakai MP3/WAV/MP4)" onchange="updateBatchRow(${idx}, 'teks', this.value)"></td>
+        <td class="text-center">
+          <button type="button" class="btn btn-danger-outline btn-sm" onclick="removeBatchRow(${idx})" title="Hapus Baris">
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </td>
+      </tr>
+    `).join('');
+
+    updateBatchSummary();
+  }
+
+  function updateBatchSummary() {
+    const checkedDays = Array.from(document.querySelectorAll('input[name="batch-hari"]:checked')).map(c => c.value);
+    const total = checkedDays.length * batchTimeRows.length;
+    const badge = document.getElementById('batch-summary-badge');
+    if (badge) {
+      badge.textContent = `${checkedDays.length} hari × ${batchTimeRows.length} jam = ${total} jadwal`;
+    }
+  }
+
+  function handleSaveAutoBatch() {
+    const checkedDays = Array.from(document.querySelectorAll('input[name="batch-hari"]:checked')).map(c => c.value);
+    if (checkedDays.length === 0) {
+      return showToast('Centang minimal 1 hari terlebih dahulu!');
+    }
+    if (batchTimeRows.length === 0) {
+      return showToast('Buat minimal 1 baris jam terlebih dahulu!');
+    }
+
+    const itemsToSave = [];
+    checkedDays.forEach(hari => {
+      batchTimeRows.forEach(row => {
+        if (row.jam && row.kegiatan) {
+          itemsToSave.push({
+            hari: hari,
+            jam: row.jam,
+            kegiatan: row.kegiatan,
+            nada: row.nada || 'chime',
+            teks: row.teks || '',
+            status: 'Aktif'
+          });
+        }
+      });
+    });
+
+    const btn = document.getElementById('btn-save-batch');
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Menyimpan ' + itemsToSave.length + ' Jadwal...';
+
+    google.script.run
+      .withSuccessHandler(res => {
+        schedules = res.schedules;
+        renderScheduleTable();
+        closeModal('modal-auto-batch');
+        showToast(`Berhasil menambahkan ${res.count} jadwal otomatis sekaligus!`);
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Simpan Semua Jadwal';
+      })
+      .withFailureHandler(err => {
+        showToast('Gagal menyimpan massal: ' + err.message);
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-floppy-disk"></i> Simpan Semua Jadwal';
+      })
+      .saveSchedulesBatch(itemsToSave);
+  }
+
+  /* === RENDER & CRUD JADWAL === */
+  function filterByDay(day) {
+    currentDayFilter = day;
+    document.querySelectorAll('.day-tab').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.day === day);
+    });
+    renderScheduleTable();
+  }
+
+  function renderScheduleTable() {
+    const tbody = document.getElementById('schedule-tbody');
+    const todayName = HARI_ID[new Date().getDay()];
+    const targetDay = currentDayFilter === 'HariIni' ? todayName : currentDayFilter;
+
+    let filtered = schedules;
+    if (targetDay !== 'Semua') {
+      filtered = schedules.filter(s => s.hari === targetDay);
+    }
+
+    filtered.sort((a, b) => a.jam.localeCompare(b.jam));
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = `<tr><td colspan="7" class="text-center">Belum ada jadwal untuk hari <b>${targetDay}</b>.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(item => `
+      <tr>
+        <td><b>${item.hari}</b></td>
+        <td><span class="gold-text" style="font-size:1rem;">${item.jam}</span></td>
+        <td><b>${item.kegiatan}</b></td>
+        <td><span class="badge-nada"><i class="fa-solid ${item.nada && item.nada.startsWith('AUDIO:') ? 'fa-music' : 'fa-bell'}"></i> ${getNadaLabel(item.nada)}</span></td>
+        <td style="max-width:260px; color:var(--text-muted);">${item.teks ? item.teks : '<i>(Hanya putar file nada)</i>'}</td>
+        <td>
+          <button class="badge-status ${item.status === 'Aktif' ? 'badge-aktif' : 'badge-nonaktif'}"
+            onclick="handleToggleStatus('${item.id}', '${item.status === 'Aktif' ? 'Nonaktif' : 'Aktif'}')">
+            ${item.status}
+          </button>
+        </td>
+        <td>
+          <div class="action-group">
+            <button class="btn btn-icon btn-sm" title="Tes Bunyi" onclick="triggerManualBell('${item.kegiatan.replace(/'/g, "\\'")}', '${(item.teks || '').replace(/'/g, "\\'")}', '${item.nada}')">
+              <i class="fa-solid fa-play"></i>
+            </button>
+            <button class="btn btn-icon btn-sm" title="Edit" onclick="editSchedule('${item.id}')">
+              <i class="fa-solid fa-pen"></i>
+            </button>
+            <button class="btn btn-danger-outline btn-sm" title="Hapus" onclick="handleDeleteSchedule('${item.id}')">
+              <i class="fa-solid fa-trash"></i>
+            </button>
+          </div>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function openScheduleModal() {
+    populateNadaDropdown();
+    document.getElementById('form-schedule').reset();
+    document.getElementById('input-id').value = '';
+    document.getElementById('group-hari-multi').style.display = 'flex';
+    document.getElementById('group-hari-single').style.display = 'none';
+    selectModalDays(['Senin', 'Selasa', 'Rabu', 'Kamis']);
+    document.getElementById('modal-schedule-title').textContent = 'Tambah Jadwal Bel (Bisa Centang Multi-Hari)';
+    document.getElementById('modal-schedule').classList.add('open');
+  }
+
+  function editSchedule(id) {
+    populateNadaDropdown();
+    const item = schedules.find(s => s.id === id);
+    if (!item) return;
+    document.getElementById('input-id').value = item.id;
+    document.getElementById('group-hari-multi').style.display = 'none';
+    document.getElementById('group-hari-single').style.display = 'flex';
+    document.getElementById('input-hari').value = item.hari;
+    document.getElementById('input-jam').value = item.jam;
+    document.getElementById('input-kegiatan').value = item.kegiatan;
+    document.getElementById('input-teks').value = item.teks || '';
+    document.getElementById('input-nada').value = item.nada || 'chime';
+    document.getElementById('input-status').value = item.status || 'Aktif';
+    document.getElementById('modal-schedule-title').textContent = 'Edit Jadwal Bel';
+    document.getElementById('modal-schedule').classList.add('open');
+  }
+
+  function handleSaveSchedule(e) {
+    e.preventDefault();
+    const id = document.getElementById('input-id').value;
+    let hariList = [];
+    if (!id) {
+      hariList = Array.from(document.querySelectorAll('input[name="modal-hari"]:checked')).map(c => c.value);
+      if (hariList.length === 0) {
+        return showToast('Centang minimal 1 hari terlebih dahulu!');
+      }
+    }
+
+    const btn = document.getElementById('btn-save-schedule');
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const payload = {
+      id: id,
+      hari: document.getElementById('input-hari').value,
+      hariList: hariList,
+      jam: document.getElementById('input-jam').value,
+      kegiatan: document.getElementById('input-kegiatan').value,
+      teks: document.getElementById('input-teks').value,
+      nada: document.getElementById('input-nada').value,
+      status: document.getElementById('input-status').value
+    };
+
+    google.script.run
+      .withSuccessHandler(res => {
+        schedules = res.schedules;
+        renderScheduleTable();
+        closeModal('modal-schedule');
+        showToast(res.count && res.count > 1 ? `Jadwal berhasil disimpan untuk ${res.count} hari sekaligus!` : 'Jadwal berhasil disimpan!');
+        btn.disabled = false;
+        btn.textContent = 'Simpan Jadwal';
+      })
+      .withFailureHandler(err => {
+        showToast('Error: ' + err.message);
+        btn.disabled = false;
+        btn.textContent = 'Simpan Jadwal';
+      })
+      .saveSchedule(payload);
+  }
+
+  function handleDeleteSchedule(id) {
+    if (!confirm('Hapus jadwal bel ini secara permanen?')) return;
+    google.script.run
+      .withSuccessHandler(res => {
+        schedules = res.schedules;
+        renderScheduleTable();
+        showToast('Jadwal berhasil dihapus.');
+      })
+      .deleteSchedule(id);
+  }
+
+  function handleToggleStatus(id, newStatus) {
+    google.script.run
+      .withSuccessHandler(res => {
+        schedules = res.schedules;
+        renderScheduleTable();
+        showToast(`Status diubah menjadi ${newStatus}`);
+      })
+      .toggleScheduleStatus(id, newStatus);
+  }
+
+  function openSettingsModal() {
+    document.getElementById('set-nama').value = settings.nama_sekolah;
+    document.getElementById('set-subjudul').value = settings.subjudul;
+    document.getElementById('set-mode').value = settings.mode_bel;
+    document.getElementById('set-running').value = settings.running_text;
+    document.getElementById('modal-settings').classList.add('open');
+  }
+
+  function handleSaveSettings(e) {
+    e.preventDefault();
+    const btn = document.getElementById('btn-save-settings');
+    btn.disabled = true;
+    btn.textContent = 'Menyimpan...';
+
+    const payload = {
+      nama_sekolah: document.getElementById('set-nama').value,
+      subjudul: document.getElementById('set-subjudul').value,
+      mode_bel: document.getElementById('set-mode').value,
+      running_text: document.getElementById('set-running').value
+    };
+
+    google.script.run
+      .withSuccessHandler(res => {
+        settings = res.settings;
+        applySettingsUI();
+        closeModal('modal-settings');
+        showToast('Pengaturan madrasah diperbarui!');
+        btn.disabled = false;
+        btn.textContent = 'Simpan Pengaturan';
+      })
+      .saveSettings(payload);
+  }
+
+  function closeModal(id) {
+    document.getElementById(id).classList.remove('open');
+  }
+
+  function showToast(msg) {
+    const container = document.getElementById('toast-container');
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 3400);
+  }
+</script>
