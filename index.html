@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bel Sekolah Otomatis | Nuansa Kementerian Agama</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <?!= include('stylesheet'); ?>
+</head>
+<body>
+  <!-- Custom Elegant Cursor -->
+  <div id="cursor-dot"></div>
+  <div id="cursor-ring"></div>
+
+  <!-- Background Animated Particles -->
+  <canvas id="bg-particles"></canvas>
+
+  <!-- Hidden Media Player untuk MP3 / WAV / MP4 -->
+  <video id="custom-media-player" style="display:none;" playsinline></video>
+
+  <!-- Main Container -->
+  <div class="app-wrapper">
+    
+    <!-- Header -->
+    <header class="glass-card header-bar">
+      <div class="brand-group">
+        <div class="brand-emblem">
+          <i class="fa-solid fa-bell"></i>
+        </div>
+        <div>
+          <h1 id="display-school-name">MIN 2 MADIUN</h1>
+          <p id="display-school-subtitle">Kementerian Agama • Sistem Bel Otomatis</p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <span id="badge-mode" class="status-pill mode-normal">
+          <i class="fa-solid fa-circle-check"></i> Mode: Normal
+        </span>
+        <button id="btn-audio-toggle" class="btn btn-gold" onclick="enableAudioSystem()">
+          <i class="fa-solid fa-volume-xmark"></i> <span>Aktifkan Audio</span>
+        </button>
+        <button class="btn btn-icon" onclick="openSettingsModal()" title="Pengaturan Madrasah">
+          <i class="fa-solid fa-gear"></i>
+        </button>
+        <button id="btn-theme-toggle" class="btn btn-icon" onclick="toggleTheme()" title="Ganti Tema">
+          <i class="fa-solid fa-sun"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Hero Grid: Jam Digital & Countdown -->
+    <section class="hero-grid">
+      <!-- Jam Digital Real-Time -->
+      <div class="glass-card clock-card">
+        <div class="clock-header">
+          <span class="live-indicator"><span class="pulse-dot"></span> LIVE REAL-TIME</span>
+          <span id="display-date">Memuat tanggal...</span>
+        </div>
+        <div id="digital-clock" class="digital-clock">00:00:00</div>
+        
+        <!-- Audio Visualizer -->
+        <div class="visualizer-wrapper" id="audio-visualizer">
+          <div class="v-bar"></div><div class="v-bar"></div><div class="v-bar"></div>
+          <div class="v-bar"></div><div class="v-bar"></div><div class="v-bar"></div>
+          <div class="v-bar"></div><div class="v-bar"></div><div class="v-bar"></div>
+          <div class="v-bar"></div><div class="v-bar"></div><div class="v-bar"></div>
+        </div>
+        <p id="visualizer-status" class="visualizer-text">Sistem Siaga — Klik "Aktifkan Audio" agar bel otomatis berbunyi.</p>
+      </div>
+
+      <!-- Countdown Jadwal Berikutnya -->
+      <div class="glass-card next-bell-card">
+        <div class="card-label"><i class="fa-solid fa-hourglass-half"></i> JADWAL BEL BERIKUTNYA</div>
+        <h2 id="next-bell-name">Mencari jadwal...</h2>
+        <div class="next-bell-time-row">
+          <span id="next-bell-clock" class="gold-text">--:--</span>
+          <span id="next-bell-countdown" class="countdown-badge">Menghitung...</span>
+        </div>
+        <p id="next-bell-desc" class="next-bell-desc">Jadwal aktif hari ini akan otomatis berbunyi tepat pada waktunya.</p>
+      </div>
+    </section>
+
+    <!-- Panel Bel Manual & Pengumuman Instan -->
+    <section class="glass-card manual-panel">
+      <div class="section-header">
+        <h3><i class="fa-solid fa-bullhorn"></i> Panel Bel Manual & Darurat</h3>
+        <button class="btn btn-danger-outline btn-sm" onclick="stopAllAudio()">
+          <i class="fa-solid fa-stop"></i> Hentikan Suara
+        </button>
+      </div>
+      
+      <div class="manual-buttons">
+        <button class="btn-manual" onclick="triggerManualBell('Bel Masuk', 'Perhatian, bel masuk telah berbunyi. Kepada seluruh siswa dipersilakan memasuki ruang kelas dengan tertib.', 'chime')">
+          <i class="fa-solid fa-door-open"></i> Bel Masuk
+        </button>
+        <button class="btn-manual" onclick="triggerManualBell('Istirahat', 'Waktu istirahat telah tiba. Selamat beristirahat dan jaga kebersihan lingkungan madrasah.', 'chime')">
+          <i class="fa-solid fa-mug-hot"></i> Istirahat
+        </button>
+        <button class="btn-manual" onclick="triggerManualBell('Upacara', 'Perhatian, kepada seluruh siswa dan dewan guru dimohon segera menuju lapangan untuk melaksanakan upacara.', 'chime')">
+          <i class="fa-solid fa-flag"></i> Upacara
+        </button>
+        <button class="btn-manual" onclick="triggerManualBell('Pulang', 'Jam pelajaran telah selesai. Kepada seluruh siswa dipersilakan berdoa dan pulang dengan tertib.', 'chime')">
+          <i class="fa-solid fa-house-chimney"></i> Pulang
+        </button>
+        <button class="btn-manual btn-manual-alert" onclick="triggerManualBell('Peringatan Darurat', 'Perhatian! Peringatan darurat. Dimohon seluruh warga madrasah tetap tenang dan segera menuju titik kumpul aman.', 'alert')">
+          <i class="fa-solid fa-triangle-exclamation"></i> Darurat
+        </button>
+      </div>
+
+      <div class="custom-tts-box">
+        <input type="text" id="custom-tts-input" placeholder="Ketik pengumuman suara instan di sini (misal: Panggilan untuk Ketua Kelas 6A ke ruang guru)...">
+        <button class="btn btn-primary" onclick="speakCustomAnnouncement()">
+          <i class="fa-solid fa-microphone-lines"></i> Umumkan
+        </button>
+      </div>
+    </section>
+
+    <!-- Pustaka Nada Bel (Upload MP3 / WAV / MP4) -->
+    <section class="glass-card audio-library-section">
+      <div class="section-header">
+        <h3><i class="fa-solid fa-music"></i> Pustaka Nada Bel Kustom (Upload MP3 / WAV / MP4)</h3>
+        <button class="btn btn-gold btn-sm" onclick="openUploadAudioModal()">
+          <i class="fa-solid fa-cloud-arrow-up"></i> Upload File Nada
+        </button>
+      </div>
+      <div id="audio-library-grid" class="audio-library-grid">
+        <div class="empty-audio-msg">Memuat pustaka nada dari Google Drive...</div>
+      </div>
+    </section>
+
+    <!-- Manajemen Jadwal Bel -->
+    <section class="glass-card schedule-section">
+      <div class="section-header">
+        <h3><i class="fa-solid fa-calendar-days"></i> Daftar Jadwal Bel Otomatis</h3>
+        <div class="header-btn-group">
+          <button class="btn btn-gold" onclick="openAutoBatchModal()">
+            <i class="fa-solid fa-wand-magic-sparkles"></i> Input Hari &amp; Jam Otomatis
+          </button>
+          <button class="btn btn-primary" onclick="openScheduleModal()">
+            <i class="fa-solid fa-plus"></i> Tambah Jadwal
+          </button>
+        </div>
+      </div>
+
+      <!-- Filter Hari -->
+      <div class="day-tabs" id="day-tabs">
+        <button class="day-tab active" data-day="HariIni" onclick="filterByDay('HariIni')">Hari Ini</button>
+        <button class="day-tab" data-day="Senin" onclick="filterByDay('Senin')">Senin</button>
+        <button class="day-tab" data-day="Selasa" onclick="filterByDay('Selasa')">Selasa</button>
+        <button class="day-tab" data-day="Rabu" onclick="filterByDay('Rabu')">Rabu</button>
+        <button class="day-tab" data-day="Kamis" onclick="filterByDay('Kamis')">Kamis</button>
+        <button class="day-tab" data-day="Jumat" onclick="filterByDay('Jumat')">Jumat</button>
+        <button class="day-tab" data-day="Sabtu" onclick="filterByDay('Sabtu')">Sabtu</button>
+        <button class="day-tab" data-day="Semua" onclick="filterByDay('Semua')">Semua</button>
+      </div>
+
+      <!-- Tabel Jadwal -->
+      <div class="table-responsive">
+        <table class="schedule-table">
+          <thead>
+            <tr>
+              <th>Hari</th>
+              <th>Jam</th>
+              <th>Kegiatan</th>
+              <th>Sumber Nada / File</th>
+              <th>Teks Pengumuman</th>
+              <th>Status</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="schedule-tbody">
+            <tr>
+              <td colspan="7" class="text-center">Memuat data jadwal dari Google Sheets...</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- Running Text Footer -->
+  <footer class="running-text-bar">
+    <div class="marquee-label"><i class="fa-solid fa-bullhorn"></i> INFO</div>
+    <div class="marquee-track">
+      <div id="display-running-text" class="marquee-content">
+        Selamat Datang di Sistem Bel Sekolah Otomatis Kementerian Agama...
+      </div>
+    </div>
+  </footer>
+
+  <!-- Modal Upload File Nada (MP3 / WAV / MP4) -->
+  <div id="modal-upload-audio" class="modal-overlay">
+    <div class="glass-card modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-file-audio"></i> Upload File Nada Bel</h3>
+        <button class="btn-close" onclick="closeModal('modal-upload-audio')">&times;</button>
+      </div>
+      <form id="form-upload-audio" onsubmit="handleUploadAudio(event)">
+        <div class="form-group">
+          <label>Nama Label Nada</label>
+          <input type="text" id="upload-nama-nada" placeholder="Contoh: Bel Masuk Jam 1 / Sholawat Pembuka" required>
+        </div>
+        <div class="form-group">
+          <label>Pilih File Audio/Video (.mp3, .wav, .mp4 — Maks. 15 MB)</label>
+          <label for="upload-file-input" class="file-dropzone" id="file-dropzone">
+            <i class="fa-solid fa-cloud-arrow-up"></i>
+            <span id="dropzone-label">Klik untuk memilih file MP3, WAV, atau MP4</span>
+            <input type="file" id="upload-file-input" accept=".mp3,.wav,.mp4,audio/mpeg,audio/wav,video/mp4" required onchange="handleFileSelected(this)">
+          </label>
+        </div>
+        <p class="form-hint">File akan otomatis tersimpan di Google Drive Anda (folder <b>Audio_Bel_Sekolah_Otomatis</b>) dan dapat langsung dipilih pada jadwal bel.</p>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-upload-audio')">Batal</button>
+          <button type="submit" class="btn btn-gold" id="btn-submit-upload">
+            <i class="fa-solid fa-upload"></i> Upload Sekarang
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Input Hari & Jam Otomatis (Centang Hari & Generator Jam Massal) -->
+  <div id="modal-auto-batch" class="modal-overlay">
+    <div class="glass-card modal-box modal-box-lg">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-wand-magic-sparkles"></i> Input Hari &amp; Jam Otomatis (Massal)</h3>
+        <button class="btn-close" onclick="closeModal('modal-auto-batch')">&times;</button>
+      </div>
+      <div class="modal-body-scroll">
+        <!-- Langkah 1: Centang Hari -->
+        <div class="batch-step-box">
+          <div class="batch-step-header">
+            <label class="step-title">1. Centang Hari yang Jadwal &amp; Jamnya Sama:</label>
+            <div class="quick-day-actions">
+              <button type="button" class="btn-chip" onclick="selectBatchDays(['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'])">Semua (Sen–Sab)</button>
+              <button type="button" class="btn-chip" onclick="selectBatchDays(['Senin','Selasa','Rabu','Kamis'])">Sen–Kam</button>
+              <button type="button" class="btn-chip" onclick="selectBatchDays(['Senin','Selasa','Rabu','Kamis','Jumat'])">Sen–Jum</button>
+              <button type="button" class="btn-chip" onclick="selectBatchDays([])">Reset</button>
+            </div>
+          </div>
+          <div class="day-checkbox-grid" id="batch-day-checkboxes">
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Senin" checked><span>Senin</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Selasa" checked><span>Selasa</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Rabu" checked><span>Rabu</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Kamis" checked><span>Kamis</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Jumat"><span>Jumat</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="batch-hari" value="Sabtu"><span>Sabtu</span></label>
+          </div>
+        </div>
+
+        <!-- Langkah 2: Generator Jam Otomatis -->
+        <div class="batch-step-box">
+          <label class="step-title">2. Buat Daftar Jam Otomatis (Atau Tambah Manual di Bawah):</label>
+          <div class="auto-gen-grid">
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Jam Mulai JP 1</label>
+              <input type="time" id="gen-start-time" value="07:00">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Durasi / JP (Menit)</label>
+              <input type="number" id="gen-duration" value="35" min="5" max="120">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Jumlah JP</label>
+              <input type="number" id="gen-count" value="6" min="1" max="15">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Istirahat Setelah JP Ke-</label>
+              <input type="number" id="gen-break-after" value="3" min="0" max="14" title="Isi 0 jika tanpa istirahat">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Durasi Istirahat (Menit)</label>
+              <input type="number" id="gen-break-dur" value="15" min="0" max="60">
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label>Nada Default</label>
+              <select id="gen-default-nada"></select>
+            </div>
+          </div>
+          <div class="gen-action-row">
+            <button type="button" class="btn btn-gold btn-sm" onclick="generateAutoTimeRows()">
+              <i class="fa-solid fa-bolt"></i> Generate Daftar Jam Otomatis
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addBatchRowManual()">
+              <i class="fa-solid fa-plus"></i> Tambah 1 Baris Jam
+            </button>
+          </div>
+        </div>
+
+        <!-- Langkah 3: Daftar Pratinjau Jam -->
+        <div class="batch-step-box">
+          <div class="batch-step-header">
+            <label class="step-title">3. Daftar Jam yang Akan Diterapkan ke Semua Hari Tercentang:</label>
+            <span id="batch-summary-badge" class="status-pill" style="font-size:0.75rem;">0 jadwal siap disimpan</span>
+          </div>
+          <div class="table-responsive" style="max-height:240px; overflow-y:auto;">
+            <table class="schedule-table batch-preview-table">
+              <thead>
+                <tr>
+                  <th style="width:115px;">Jam</th>
+                  <th style="width:180px;">Kegiatan</th>
+                  <th style="width:165px;">Nada / File</th>
+                  <th>Teks Pengumuman (Opsional)</th>
+                  <th style="width:48px;">Hapus</th>
+                </tr>
+              </thead>
+              <tbody id="batch-rows-tbody">
+                <tr>
+                  <td colspan="5" class="text-center" style="color:var(--text-muted);">
+                    Klik <b>"Generate Daftar Jam Otomatis"</b> atau <b>"Tambah 1 Baris Jam"</b> untuk menyusun jam.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" onclick="closeModal('modal-auto-batch')">Batal</button>
+        <button type="button" class="btn btn-primary" id="btn-save-batch" onclick="handleSaveAutoBatch()">
+          <i class="fa-solid fa-floppy-disk"></i> Simpan Semua Jadwal
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Tambah/Edit Jadwal (Kini Mendukung Centang Multi-Hari saat Tambah Baru) -->
+  <div id="modal-schedule" class="modal-overlay">
+    <div class="glass-card modal-box">
+      <div class="modal-header">
+        <h3 id="modal-schedule-title">Tambah Jadwal Bel</h3>
+        <button class="btn-close" onclick="closeModal('modal-schedule')">&times;</button>
+      </div>
+      <form id="form-schedule" onsubmit="handleSaveSchedule(event)">
+        <input type="hidden" id="input-id">
+
+        <!-- Pilihan Hari Multi-Centang (Saat Tambah Baru) -->
+        <div class="form-group" id="group-hari-multi">
+          <div class="batch-step-header">
+            <label>Pilih Hari (Bisa Centang Lebih dari Satu)</label>
+            <div class="quick-day-actions">
+              <button type="button" class="btn-chip" onclick="selectModalDays(['Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'])">Semua</button>
+              <button type="button" class="btn-chip" onclick="selectModalDays(['Senin','Selasa','Rabu','Kamis'])">Sen–Kam</button>
+              <button type="button" class="btn-chip" onclick="selectModalDays([])">Reset</button>
+            </div>
+          </div>
+          <div class="day-checkbox-grid">
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Senin" checked><span>Senin</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Selasa"><span>Selasa</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Rabu"><span>Rabu</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Kamis"><span>Kamis</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Jumat"><span>Jumat</span></label>
+            <label class="day-check-pill"><input type="checkbox" name="modal-hari" value="Sabtu"><span>Sabtu</span></label>
+          </div>
+        </div>
+
+        <!-- Pilihan Hari Tunggal (Saat Edit Jadwal) -->
+        <div class="form-row">
+          <div class="form-group" id="group-hari-single" style="display:none;">
+            <label>Hari</label>
+            <select id="input-hari">
+              <option value="Senin">Senin</option>
+              <option value="Selasa">Selasa</option>
+              <option value="Rabu">Rabu</option>
+              <option value="Kamis">Kamis</option>
+              <option value="Jumat">Jumat</option>
+              <option value="Sabtu">Sabtu</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Jam (WIB)</label>
+            <input type="time" id="input-jam" required>
+          </div>
+          <div class="form-group" id="group-status-inline">
+            <label>Status</label>
+            <select id="input-status">
+              <option value="Aktif">Aktif</option>
+              <option value="Nonaktif">Nonaktif</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Nama Kegiatan</label>
+          <input type="text" id="input-kegiatan" placeholder="Contoh: Jam Pelajaran Ke-1 / Istirahat" required>
+        </div>
+        <div class="form-group">
+          <label>Pilih Nada / File Bel (MP3/WAV/MP4)</label>
+          <select id="input-nada">
+            <option value="chime">Nada Bel Klasik (Chime Bawaan)</option>
+            <option value="alert">Nada Peringatan / Sirine Bawaan</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Teks Pengumuman Suara (Opsional jika pakai rekaman MP3/WAV/MP4 penuh)</label>
+          <textarea id="input-teks" rows="3" placeholder="Kosongkan jika hanya ingin memutar file MP3/WAV/MP4 saja. Jika diisi, suara TTS akan dibacakan setelah nada selesai."></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-schedule')">Batal</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-schedule">Simpan Jadwal</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Pengaturan Madrasah -->
+  <div id="modal-settings" class="modal-overlay">
+    <div class="glass-card modal-box">
+      <div class="modal-header">
+        <h3><i class="fa-solid fa-sliders"></i> Pengaturan Madrasah</h3>
+        <button class="btn-close" onclick="closeModal('modal-settings')">&times;</button>
+      </div>
+      <form id="form-settings" onsubmit="handleSaveSettings(event)">
+        <div class="form-group">
+          <label>Nama Madrasah / Sekolah</label>
+          <input type="text" id="set-nama" required>
+        </div>
+        <div class="form-group">
+          <label>Subjudul / Instansi</label>
+          <input type="text" id="set-subjudul" required>
+        </div>
+        <div class="form-group">
+          <label>Mode Operasional Bel</label>
+          <select id="set-mode">
+            <option value="Normal">Normal (Bel Otomatis Aktif)</option>
+            <option value="Ujian">Mode Ujian (Bel Otomatis Aktif - Info Ujian)</option>
+            <option value="Libur">Hari Libur (Matikan Semua Bel Otomatis)</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Running Text (Teks Berjalan)</label>
+          <textarea id="set-running" rows="2" required></textarea>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="closeModal('modal-settings')">Batal</button>
+          <button type="submit" class="btn btn-primary" id="btn-save-settings">Simpan Pengaturan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container"></div>
+
+  <?!= include('javascript'); ?>
+</body>
+</html>
